@@ -21,7 +21,7 @@ h1{margin:0;font-size:15px;color:var(--mut)}.total{font-size:72px;font-weight:80
 [hidden]{display:none!important}
 #toast{position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));max-width:448px;margin:auto;background:var(--fg);color:var(--bg);border-radius:14px;padding:8px 8px 8px 16px;display:flex;justify-content:space-between;align-items:center;gap:8px}
 #toast button{background:transparent;color:inherit}
-details{margin-top:28px}h2{font-size:17px;margin:18px 0 4px}table{width:100%;border-collapse:collapse}td{padding:8px 0;border-bottom:1px solid var(--line)}td+td{text-align:right;font-weight:700}summary{color:var(--mut);padding:8px 0}label{display:block;margin:10px 0}
+details{margin-top:28px}h2{font-size:17px;margin:18px 0 4px}table{width:100%;border-collapse:collapse}td{padding:8px 0;border-bottom:1px solid var(--line)}tr.berg td{font-weight:700;padding-top:16px}tr.sub td:first-child{padding-left:18px}td+td{text-align:right;font-weight:700}summary{color:var(--mut);padding:8px 0}label{display:block;margin:10px 0}
 </style>
 </head>
 <body>
@@ -31,7 +31,10 @@ details{margin-top:28px}h2{font-size:17px;margin:18px 0 4px}table{width:100%;bor
 <div class="mut" id="year"></div>
 <p class="mut" id="msg" role="status"></p>
 <div id="list"></div>
-<form class="row" id="add"><input id="name" placeholder="Neuer Startplatz" aria-label="Neuer Startplatz" maxlength="60" autocomplete="off"><button style="flex:0 0 auto">Anlegen</button></form>
+<h2>Neuer Startplatz</h2>
+<form id="add"><div class="row"><input id="berg" list="berge" placeholder="Berg" aria-label="Berg" maxlength="60" autocomplete="off"></div>
+<div class="row"><input id="name" placeholder="Startplatz" aria-label="Startplatz" maxlength="60" autocomplete="off"><button style="flex:0 0 auto">Anlegen</button></div></form>
+<datalist id="berge"></datalist>
 <details id="stats">
 <summary>Übersicht</summary>
 <div class="row"><select id="yearPick" aria-label="Jahr"></select></div>
@@ -41,7 +44,8 @@ details{margin-top:28px}h2{font-size:17px;margin:18px 0 4px}table{width:100%;bor
 <summary>Verwalten und Sichern</summary>
 <div class="row"><select id="pick" aria-label="Startplatz"></select></div>
 <div class="row"><input id="base" type="number" min="0" inputmode="numeric" placeholder="Frühere Flüge" aria-label="Anzahl früherer Flüge"><button id="saveBase">Speichern</button></div>
-<div class="row"><input id="newName" placeholder="Neuer Name" aria-label="Neuer Name" maxlength="60"><button id="rename">Umbenennen</button></div>
+<div class="row"><input id="newBerg" list="berge" placeholder="Berg" aria-label="Berg ändern" maxlength="60" autocomplete="off"></div>
+<div class="row"><input id="newName" placeholder="Startplatz" aria-label="Startplatz ändern" maxlength="60"><button id="rename" style="flex:0 0 auto">Ändern</button></div>
 <div class="row"><button id="del">Startplatz löschen</button></div>
 <div class="row"><button id="backup">Sicherung speichern</button></div>
 <label class="mut">Sicherung einspielen<br><input id="file" type="file" accept=".json,application/json"></label>
@@ -59,28 +63,42 @@ function save(){
   try{localStorage.setItem(KEY,JSON.stringify(sites));return true}
   catch(e){$('msg').textContent='Speichern fehlgeschlagen!';return false}
 }
+const NONE='Ohne Berg';
+const berg=s=>s.berg||NONE;
+const full=s=>(s.berg?s.berg+' – ':'')+s.name;
+function groups(list){
+  const m=new Map();
+  for(const s of list){if(!m.has(berg(s)))m.set(berg(s),[]);m.get(berg(s)).push(s)}
+  return [...m];
+}
+function fill(){const s=picked();$('newBerg').value=s?.berg||'';$('newName').value=s?.name||''}
 function render(){
   const now=new Date().getFullYear();
   $('total').textContent=sites.reduce((a,s)=>a+count(s),0);
   $('year').textContent='Flüge insgesamt · '+sites.reduce((a,s)=>a+s.flights.filter(t=>new Date(t).getFullYear()===now).length,0)+' erfasst in '+now;
   sites.sort((a,b)=>lastUse(b).localeCompare(lastUse(a)));
-  $('list').replaceChildren(...sites.map(s=>{
-    const r=document.createElement('div');r.className='row';
-    const b=document.createElement('button');b.className='site';
-    const n=document.createElement('span');n.textContent=s.name;
-    const c=document.createElement('span');c.className='n';c.textContent=count(s)+'  +';
-    b.append(n,c);b.onclick=()=>addFlight(s);r.append(b);return r;
+  $('list').replaceChildren(...groups(sites).flatMap(([g,list])=>{
+    const h=document.createElement('h2');h.textContent=g+' · '+list.reduce((a,s)=>a+count(s),0);
+    return [h,...list.map(s=>{
+      const r=document.createElement('div');r.className='row';
+      const b=document.createElement('button');b.className='site';
+      const n=document.createElement('span');n.textContent=s.name;
+      const c=document.createElement('span');c.className='n';c.textContent=count(s)+'  +';
+      b.append(n,c);b.onclick=()=>addFlight(s);r.append(b);return r;
+    })];
   }));
+  $('berge').replaceChildren(...[...new Set(sites.map(s=>s.berg).filter(Boolean))].map(v=>new Option(v,v)));
   const keep=$('pick').value;
-  $('pick').replaceChildren(...sites.map(s=>new Option(s.name,s.id)));
+  $('pick').replaceChildren(...sites.map(s=>new Option(full(s),s.id)));
   if(sites.some(s=>s.id===keep))$('pick').value=keep;
+  fill();
   overview();
   if(broken)$('msg').textContent='Gespeicherte Daten nicht lesbar. Bitte Sicherung einspielen.';
 }
 function table(title,rows){
   const h=document.createElement('h2');h.textContent=title;
   const t=document.createElement('table');
-  for(const [a,b] of rows){const r=t.insertRow();r.insertCell().textContent=a;r.insertCell().textContent=b}
+  for(const [a,b,c] of rows){const r=t.insertRow();r.className=c||'';r.insertCell().textContent=a;r.insertCell().textContent=b}
   return [h,t];
 }
 function overview(){
@@ -91,13 +109,15 @@ function overview(){
   $('yearPick').value=old==='all'||years.includes(+old)?old:years[0];
   const sel=$('yearPick').value,all=sel==='all';
   const inSel=t=>all||year(t)===+sel;
-  const perSite=sites.map(s=>[s.name,s.flights.filter(inSel).length+(all?s.base:0)]).filter(r=>r[1]).sort((a,b)=>b[1]-a[1]);
+  const num=s=>s.flights.filter(inSel).length+(all?s.base:0);
+  const perSite=groups(sites.filter(num)).map(([g,list])=>[g,list.reduce((a,s)=>a+num(s),0),list.sort((a,b)=>num(b)-num(a))])
+    .sort((a,b)=>b[1]-a[1]).flatMap(([g,sum,list])=>[[g,sum,'berg'],...list.map(s=>[s.name,num(s),'sub'])]);
   const months=Array(12).fill(0);
   sites.forEach(s=>s.flights.filter(inSel).forEach(t=>months[new Date(t).getMonth()]++));
   const rows=months.map((n,i)=>[new Date(2000,i,1).toLocaleDateString('de-DE',{month:'long'}),n]);
   const early=sites.reduce((a,s)=>a+s.base,0);
   if(all&&early)rows.push(['Früher (ohne Datum)',early]);
-  $('report').replaceChildren(...table('Nach Startplatz',perSite.length?perSite:[['Noch keine Flüge',0]]),...table('Nach Monat',rows));
+  $('report').replaceChildren(...table('Nach Berg und Startplatz',perSite.length?perSite:[['Noch keine Flüge',0]]),...table('Nach Monat',rows));
 }
 $('yearPick').onchange=overview;
 function toast(text,fn){
@@ -106,21 +126,29 @@ function toast(text,fn){
 }
 function addFlight(s){
   const t=new Date().toISOString();s.flights.push(t);
-  if(save())toast('Flug gezählt: '+s.name,()=>{s.flights.splice(s.flights.lastIndexOf(t),1);save();render()});
+  if(save())toast('Flug gezählt: '+full(s),()=>{s.flights.splice(s.flights.lastIndexOf(t),1);save();render()});
   else s.flights.pop();
   render();
 }
 $('undo').onclick=()=>{undo&&undo();$('toast').hidden=true};
 $('add').onsubmit=e=>{
-  e.preventDefault();const name=$('name').value.trim();if(!name)return;
-  if(sites.some(s=>s.name.toLowerCase()===name.toLowerCase())){toast('Diesen Startplatz gibt es schon');return}
-  const s={id:'s'+Date.now().toString(36),name,base:0,flights:[],created:new Date().toISOString()};
-  sites.push(s);save();$('name').value='';render();
+  e.preventDefault();const name=$('name').value.trim(),mt=$('berg').value.trim();if(!mt||!name){toast('Bitte Berg und Startplatz eintragen');return}
+  if(exists(mt,name)){toast('Diesen Startplatz gibt es schon');return}
+  const s={id:'s'+Date.now().toString(36),berg:known(mt),name,base:0,flights:[],created:new Date().toISOString()};
+  sites.push(s);save();$('berg').value='';$('name').value='';render();
 };
+const low=v=>(v||'').toLowerCase();
+const known=v=>sites.find(s=>low(s.berg)===low(v))?.berg||v;
+const exists=(b,n,self)=>sites.some(s=>s!==self&&low(s.berg)===low(b)&&low(s.name)===low(n));
 const picked=()=>sites.find(s=>s.id===$('pick').value);
 $('saveBase').onclick=()=>{const s=picked(),n=parseInt($('base').value,10);if(s&&n>=0){s.base=n;save();$('base').value='';render();toast('Gespeichert')}};
-$('rename').onclick=()=>{const s=picked(),n=$('newName').value.trim();if(s&&n){s.name=n;save();$('newName').value='';render()}};
-$('del').onclick=()=>{const s=picked();if(s&&confirm(s.name+' mit '+count(s)+' Flügen löschen?')){sites=sites.filter(x=>x!==s);save();render()}};
+$('rename').onclick=()=>{
+  const s=picked(),b=$('newBerg').value.trim(),n=$('newName').value.trim();if(!s||!n)return;
+  if(exists(b,n,s)){toast('Diesen Startplatz gibt es schon');return}
+  s.berg=b&&(low(b)===low(s.berg)?b:known(b));s.name=n;save();render();toast('Gespeichert');
+};
+$('pick').onchange=fill;
+$('del').onclick=()=>{const s=picked();if(s&&confirm(full(s)+' mit '+count(s)+' Flügen löschen?')){sites=sites.filter(x=>x!==s);save();render()}};
 $('backup').onclick=async()=>{
   const name='flugbuch-'+new Date().toISOString().slice(0,10)+'.json';
   const file=new File([JSON.stringify(sites)],name,{type:'application/json'});
