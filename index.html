@@ -55,7 +55,7 @@ details{margin-top:28px}h2{font-size:17px;margin:18px 0 4px}table{width:100%;bor
 <div id="toast" hidden><span id="toastText"></span><button id="undo">Rückgängig</button></div>
 <script>
 const KEY='flugbuch.v1',$=id=>document.getElementById(id);
-let sites=[],undo=null,timer,broken=false;
+let sites=[],open=null,undo=null,timer,broken=false;
 try{sites=JSON.parse(localStorage.getItem(KEY))||[]}catch(e){broken=true}
 const count=s=>s.base+s.flights.length;
 const lastUse=s=>s.flights.at(-1)||s.created;
@@ -86,16 +86,22 @@ function render(){
   $('total').textContent=sites.reduce((a,s)=>a+count(s),0);
   $('year').textContent='Flüge insgesamt · '+sites.reduce((a,s)=>a+s.flights.filter(t=>new Date(t).getFullYear()===now).length,0)+' erfasst in '+now;
   sites.sort((a,b)=>lastUse(b).localeCompare(lastUse(a)));
-  $('list').replaceChildren(...groups(sites).flatMap(([g,list])=>{
-    const h=document.createElement('h2');h.textContent=g+' · '+list.reduce((a,s)=>a+count(s),0);
-    return [h,...list.map(s=>{
-      const r=document.createElement('div');r.className='row';
-      const b=document.createElement('button');b.className='site';
-      const n=document.createElement('span');n.textContent=s.name;
-      const c=document.createElement('span');c.className='n';c.textContent=count(s)+'  +';
-      b.append(n,c);b.onclick=()=>addFlight(s);r.append(b);return r;
-    })];
-  }));
+  const btn=(label,right,fn)=>{
+    const r=document.createElement('div');r.className='row';
+    const b=document.createElement('button');b.className='site';
+    const n=document.createElement('span');n.textContent=label;
+    const c=document.createElement('span');c.className='n';c.textContent=right;
+    b.append(n,c);b.onclick=fn;r.append(b);return r;
+  };
+  const gs=groups(sites),cur=gs.find(([g])=>g===open);
+  if(!cur){
+    open=null;
+    $('list').replaceChildren(...gs.map(([g,list])=>btn(g,list.reduce((a,s)=>a+count(s),0)+'  ›',()=>{open=g;render()})));
+  }else{
+    const back=document.createElement('button');back.textContent='‹ Alle Berge';back.onclick=()=>{open=null;render()};
+    const h=document.createElement('h2');h.textContent=cur[0]+' · '+cur[1].reduce((a,s)=>a+count(s),0);
+    $('list').replaceChildren(back,h,...cur[1].map(s=>btn(s.name,count(s)+'  +',()=>addFlight(s))));
+  }
   $('berge').replaceChildren(...[...new Set(sites.map(s=>s.berg).filter(Boolean))].map(v=>new Option(v,v)));
   bergList();
   const keep=$('pick').value;
@@ -145,7 +151,7 @@ $('add').onsubmit=e=>{
   e.preventDefault();const name=$('name').value.trim(),choice=$('bergRow').hidden?NEW:$('bergPick').value,mt=choice===NEW?$('berg').value.trim():choice;if(!mt||!name){toast('Bitte Berg und Startplatz eintragen');return}
   if(exists(mt,name)){toast('Diesen Startplatz gibt es schon');return}
   const s={id:'s'+Date.now().toString(36),berg:known(mt),name,base:0,flights:[],created:new Date().toISOString()};
-  sites.push(s);save();$('berg').value='';$('name').value='';render();
+  sites.push(s);save();open=berg(s);$('berg').value='';$('name').value='';render();
   $('bergPick').value=s.berg;bergUI();
 };
 const low=v=>(v||'').toLowerCase();
@@ -156,7 +162,7 @@ $('saveBase').onclick=()=>{const s=picked(),n=parseInt($('base').value,10);if(s&
 $('rename').onclick=()=>{
   const s=picked(),b=$('newBerg').value.trim(),n=$('newName').value.trim();if(!s||!n)return;
   if(exists(b,n,s)){toast('Diesen Startplatz gibt es schon');return}
-  s.berg=b&&(low(b)===low(s.berg)?b:known(b));s.name=n;save();render();toast('Gespeichert');
+  s.berg=b&&(low(b)===low(s.berg)?b:known(b));s.name=n;if(open)open=berg(s);save();render();toast('Gespeichert');
 };
 $('pick').onchange=fill;
 $('bergPick').onchange=()=>{bergUI();if($('bergPick').value===NEW)$('berg').focus()};
@@ -177,7 +183,7 @@ $('file').onchange=async e=>{
   e.target.value='';
 };
 render();
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)render()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){open=null;render()}});
 navigator.storage?.persist?.();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
 </script>
