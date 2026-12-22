@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Flugbuch</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Flugbuch">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<style>
+:root{--bg:#f3f6f9;--card:#fff;--fg:#14202b;--mut:#5c6b78;--acc:#0a63c9;--line:#d8e0e8;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--bg:#0e151c;--card:#19232d;--fg:#eef3f7;--mut:#9aabba;--acc:#62adff;--line:#2c3a47}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.4 -apple-system,system-ui,sans-serif}
+main{max-width:480px;margin:0 auto;padding:calc(20px + env(safe-area-inset-top)) 16px 100px}
+button,input,select{font:inherit;color:var(--fg);border:1px solid var(--line);border-radius:14px;background:var(--card);padding:12px 14px;min-height:48px}
+h1{margin:0;font-size:15px;color:var(--mut)}.total{font-size:72px;font-weight:800;line-height:1.05}.mut{color:var(--mut)}
+.row{display:flex;gap:8px;margin:10px 0}.row>*{flex:1;min-width:0}
+.site{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:68px;font-size:20px;font-weight:600;text-align:left}
+.n{color:var(--acc);font-size:24px;white-space:nowrap}
+[hidden]{display:none!important}
+#toast{position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));max-width:448px;margin:auto;background:var(--fg);color:var(--bg);border-radius:14px;padding:8px 8px 8px 16px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+#toast button{background:transparent;color:inherit}
+details{margin-top:28px}summary{color:var(--mut);padding:8px 0}label{display:block;margin:10px 0}
+</style>
+</head>
+<body>
+<main>
+<h1>Flugbuch</h1>
+<div class="total" id="total">0</div>
+<div class="mut" id="year"></div>
+<p class="mut" id="msg" role="status"></p>
+<div id="list"></div>
+<form class="row" id="add"><input id="name" placeholder="Neuer Startplatz" aria-label="Neuer Startplatz" maxlength="60" autocomplete="off"><button style="flex:0 0 auto">Anlegen</button></form>
+<details>
+<summary>Verwalten und Sichern</summary>
+<div class="row"><select id="pick" aria-label="Startplatz"></select></div>
+<div class="row"><input id="base" type="number" min="0" inputmode="numeric" placeholder="Frühere Flüge" aria-label="Anzahl früherer Flüge"><button id="saveBase">Speichern</button></div>
+<div class="row"><button id="setPos">Standort hier setzen</button></div>
+<div class="row"><input id="newName" placeholder="Neuer Name" aria-label="Neuer Name" maxlength="60"><button id="rename">Umbenennen</button></div>
+<div class="row"><button id="del">Startplatz löschen</button></div>
+<div class="row"><button id="backup">Sicherung speichern</button></div>
+<label class="mut">Sicherung einspielen<br><input id="file" type="file" accept=".json,application/json"></label>
+</details>
+</main>
+<div id="toast" hidden><span id="toastText"></span><button id="undo">Rückgängig</button></div>
+<script>
+const KEY='flugbuch.v1',$=id=>document.getElementById(id);
+let sites=[],here=null,undo=null,timer,broken=false;
+try{sites=JSON.parse(localStorage.getItem(KEY))||[]}catch(e){broken=true}
+const count=s=>s.base+s.flights.length;
+const lastUse=s=>s.flights.at(-1)||s.created;
+const dist=s=>{if(!here||!s.pos)return Infinity;const r=Math.PI/180,x=(s.pos[1]-here[1])*r*Math.cos((s.pos[0]+here[0])*r/2),y=(s.pos[0]-here[0])*r;return Math.hypot(x,y)*6371};
+function save(){
+  if(broken)return false;
+  try{localStorage.setItem(KEY,JSON.stringify(sites));return true}
+  catch(e){$('msg').textContent='Speichern fehlgeschlagen!';return false}
+}
+function render(){
+  const now=new Date().getFullYear();
+  $('total').textContent=sites.reduce((a,s)=>a+count(s),0);
+  $('year').textContent='Flüge insgesamt · '+sites.reduce((a,s)=>a+s.flights.filter(t=>new Date(t).getFullYear()===now).length,0)+' erfasst in '+now;
+  sites.sort((a,b)=>{const x=dist(a),y=dist(b);return x!==y?x-y:lastUse(b).localeCompare(lastUse(a))});
+  $('list').replaceChildren(...sites.map(s=>{
+    const r=document.createElement('div');r.className='row';
+    const b=document.createElement('button');b.className='site';
+    const n=document.createElement('span');n.textContent=s.name;
+    const c=document.createElement('span');c.className='n';c.textContent=count(s)+'  +';
+    b.append(n,c);b.onclick=()=>addFlight(s);r.append(b);return r;
+  }));
+  const keep=$('pick').value;
+  $('pick').replaceChildren(...sites.map(s=>new Option(s.name,s.id)));
+  if(sites.some(s=>s.id===keep))$('pick').value=keep;
+  if(broken)$('msg').textContent='Gespeicherte Daten nicht lesbar. Bitte Sicherung einspielen.';
+}
+function toast(text,fn){
+  undo=fn||null;$('undo').hidden=!fn;$('toastText').textContent=text;$('toast').hidden=false;
+  clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,8000);
+}
+function addFlight(s){
+  const t=new Date().toISOString();s.flights.push(t);
+  if(save())toast('Flug gezählt: '+s.name,()=>{s.flights.splice(s.flights.lastIndexOf(t),1);save();render()});
+  else s.flights.pop();
+  render();
+}
+$('undo').onclick=()=>{undo&&undo();$('toast').hidden=true};
+function locate(cb){
+  navigator.geolocation?.getCurrentPosition(p=>{here=[p.coords.latitude,p.coords.longitude];render();cb&&cb()},()=>cb&&toast('Standort nicht verfügbar'),{enableHighAccuracy:true,timeout:15000,maximumAge:60000});
+}
+$('add').onsubmit=e=>{
+  e.preventDefault();const name=$('name').value.trim();if(!name)return;
+  if(sites.some(s=>s.name.toLowerCase()===name.toLowerCase())){toast('Diesen Startplatz gibt es schon');return}
+  const s={id:'s'+Date.now().toString(36),name,base:0,flights:[],created:new Date().toISOString(),pos:here};
+  sites.push(s);save();$('name').value='';render();
+  if(!here)locate(()=>{s.pos=here;save()});
+};
+const picked=()=>sites.find(s=>s.id===$('pick').value);
+$('saveBase').onclick=()=>{const s=picked(),n=parseInt($('base').value,10);if(s&&n>=0){s.base=n;save();$('base').value='';render();toast('Gespeichert')}};
+$('setPos').onclick=()=>{const s=picked();if(s)locate(()=>{s.pos=here;save();toast('Standort gespeichert: '+s.name)})};
+$('rename').onclick=()=>{const s=picked(),n=$('newName').value.trim();if(s&&n){s.name=n;save();$('newName').value='';render()}};
+$('del').onclick=()=>{const s=picked();if(s&&confirm(s.name+' mit '+count(s)+' Flügen löschen?')){sites=sites.filter(x=>x!==s);save();render()}};
+$('backup').onclick=async()=>{
+  const name='flugbuch-'+new Date().toISOString().slice(0,10)+'.json';
+  const file=new File([JSON.stringify(sites)],name,{type:'application/json'});
+  if(navigator.canShare?.({files:[file]})){try{await navigator.share({files:[file]})}catch(e){}return}
+  const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=name;a.click();
+};
+$('file').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{
+    const d=JSON.parse(await f.text());
+    if(!Array.isArray(d)||!d.every(s=>s&&typeof s.name==='string'&&typeof s.id==='string'&&typeof s.created==='string'&&Number.isInteger(s.base)&&Array.isArray(s.flights)))throw 0;
+    if(confirm('Aktuelles Flugbuch durch die Sicherung ersetzen?')){sites=d;broken=false;save();$('msg').textContent='';render();toast('Sicherung eingespielt')}
+  }catch(err){toast('Das ist keine gültige Sicherung')}
+  e.target.value='';
+};
+render();locate();
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){render();locate()}});
+navigator.storage?.persist?.();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
