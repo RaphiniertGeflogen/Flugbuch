@@ -21,7 +21,7 @@ h1{margin:0;font-size:15px;color:var(--mut)}.total{font-size:72px;font-weight:80
 [hidden]{display:none!important}
 #toast{position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));max-width:448px;margin:auto;background:var(--fg);color:var(--bg);border-radius:14px;padding:8px 8px 8px 16px;display:flex;justify-content:space-between;align-items:center;gap:8px}
 #toast button{background:transparent;color:inherit}
-details{margin-top:28px}h2{font-size:17px;margin:18px 0 4px}table{width:100%;border-collapse:collapse}td{padding:8px 0;border-bottom:1px solid var(--line)}tr.berg td{font-weight:700;padding-top:16px}tr.sub td:first-child{padding-left:18px}td+td{text-align:right;font-weight:700}summary{color:var(--mut);padding:8px 0}label{display:block;margin:10px 0}
+details{margin-top:28px}h2{font-size:17px;margin:18px 0 4px}table{width:100%;border-collapse:collapse}td{padding:8px 0;border-bottom:1px solid var(--line)}tr.berg td{font-weight:700;padding-top:16px}tr.sub td:first-child{padding-left:18px}.wrap{overflow-x:auto}th,td+td{padding-left:12px;text-align:right}th{font-size:14px;color:var(--mut);vertical-align:bottom;border-bottom:1px solid var(--line)}td+td{font-weight:700}tr>:first-child{position:sticky;left:0;background:var(--bg);padding-right:4px}td:first-child{text-align:left}summary{color:var(--mut);padding:8px 0}label{display:block;margin:10px 0}
 </style>
 </head>
 <body>
@@ -126,11 +126,17 @@ function render(){
   overview();
   if(broken)$('msg').textContent='Gespeicherte Daten nicht lesbar. Bitte Sicherung einspielen.';
 }
-function table(title,rows){
+function table(title,cols,rows){
   const h=document.createElement('h2');h.textContent=title;
+  const w=document.createElement('div');w.className='wrap';
   const t=document.createElement('table');
-  for(const [a,b,c] of rows){const r=t.insertRow();r.className=c||'';r.insertCell().textContent=a;r.insertCell().textContent=b}
-  return [h,t];
+  const head=t.insertRow();
+  for(const v of ['',...cols,'Gesamt']){const c=document.createElement('th');c.textContent=v;head.append(c)}
+  for(const [label,values,cls] of rows){
+    const r=t.insertRow();r.className=cls||'';r.insertCell().textContent=label;
+    for(const v of values)r.insertCell().textContent=v;
+  }
+  w.append(t);return [h,w];
 }
 function overview(){
   const year=t=>new Date(t).getFullYear();
@@ -140,21 +146,22 @@ function overview(){
   $('yearPick').value=old==='all'||years.includes(+old)?old:years[0];
   const sel=$('yearPick').value,all=sel==='all';
   const inSel=t=>all||year(t)===+sel;
-  const num=s=>s.flights.filter(inSel).length+(all?s.base:0);
-  const perSite=groups(sites.filter(num)).map(([g,list])=>[g,list.reduce((a,s)=>a+num(s),0),list.sort((a,b)=>num(b)-num(a))])
-    .sort((a,b)=>b[1]-a[1]).flatMap(([g,sum,list])=>[[g,sum,'berg'],...list.map(s=>[s.name,num(s),'sub'])]);
-  const months=Array(12).fill(0);
-  sites.forEach(s=>s.flights.filter(inSel).forEach(t=>months[new Date(t).getMonth()]++));
-  const rows=months.map((n,i)=>[new Date(2000,i,1).toLocaleDateString('de-DE',{month:'long'}),n]);
-  const early=sites.reduce((a,s)=>a+s.base,0);
-  if(all&&early)rows.push(['Früher (ohne Datum)',early]);
-  const by=new Map();
-  sites.forEach(s=>{
-    s.flights.filter(inSel).forEach(t=>{const g=s.gear?.[t]||'Ohne Angabe';by.set(g,(by.get(g)||0)+1)});
-    if(all&&s.base)by.set('Ohne Angabe',(by.get('Ohne Angabe')||0)+s.base);
-  });
-  const perGear=[...by].sort((a,b)=>b[1]-a[1]);
-  $('report').replaceChildren(...table('Nach Fluggerät',perGear.length?perGear:[['Noch keine Flüge',0]]),...table('Nach Berg und Startplatz',perSite.length?perSite:[['Noch keine Flüge',0]]),...table('Nach Monat',rows));
+  const NO='Ohne Angabe';
+  const flights=sites.flatMap(s=>[
+    ...s.flights.filter(inSel).map(t=>({s,g:s.gear?.[t]||NO,m:new Date(t).getMonth(),n:1})),
+    ...(all&&s.base?[{s,g:NO,m:12,n:s.base}]:[])
+  ]);
+  if(!flights.length){const p=document.createElement('p');p.textContent='Noch keine Flüge';$('report').replaceChildren(p);return}
+  const sum=l=>l.reduce((a,f)=>a+f.n,0);
+  const cols=[...new Set(flights.map(f=>f.g))].sort((a,b)=>(a===NO)-(b===NO)||a.localeCompare(b,'de'));
+  const row=(label,l,cls)=>[label,[...cols.map(g=>sum(l.filter(f=>f.g===g))),sum(l)],cls];
+  const of=list=>flights.filter(f=>list.includes(f.s));
+  const places=groups([...new Set(flights.map(f=>f.s))]).sort((a,b)=>sum(of(b[1]))-sum(of(a[1])))
+    .flatMap(([g,list])=>[row(g,of(list),'berg'),...list.sort((a,b)=>sum(of([b]))-sum(of([a]))).map(s=>row(s.name,of([s]),'sub'))]);
+  const months=Array.from({length:12},(_,i)=>row(new Date(2000,i,1).toLocaleDateString('de-DE',{month:'long'}),flights.filter(f=>f.m===i)));
+  if(flights.some(f=>f.m===12))months.push(row('Früher (ohne Datum)',flights.filter(f=>f.m===12)));
+  const total=row('Summe',flights,'berg');
+  $('report').replaceChildren(...table('Nach Berg und Startplatz',cols,[...places,total]),...table('Nach Monat',cols,[...months,total]));
 }
 $('yearPick').onchange=overview;
 function toast(text,fn){
