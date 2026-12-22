@@ -30,6 +30,8 @@ details{margin-top:28px}h2{font-size:17px;margin:18px 0 4px}table{width:100%;bor
 <div class="total" id="total">0</div>
 <div class="mut" id="year"></div>
 <p class="mut" id="msg" role="status"></p>
+<div class="row"><select id="gear" aria-label="Fluggerät"></select></div>
+<form class="row" id="gearForm" hidden><input id="gearName" placeholder="Name des Fluggeräts" aria-label="Name des Fluggeräts" maxlength="60" autocomplete="off"><button style="flex:0 0 auto">Speichern</button></form>
 <div id="list"></div>
 <h2>Neuer Startplatz</h2>
 <form id="add"><div class="row" id="bergRow" hidden><select id="bergPick" aria-label="Berg wählen"></select></div>
@@ -48,6 +50,7 @@ details{margin-top:28px}h2{font-size:17px;margin:18px 0 4px}table{width:100%;bor
 <div class="row"><input id="newBerg" list="berge" placeholder="Berg" aria-label="Berg ändern" maxlength="60" autocomplete="off"></div>
 <div class="row"><input id="newName" placeholder="Startplatz" aria-label="Startplatz ändern" maxlength="60"><button id="rename" style="flex:0 0 auto">Ändern</button></div>
 <div class="row"><button id="del">Startplatz löschen</button></div>
+<div class="row"><select id="gearDel" aria-label="Fluggerät zum Entfernen"></select><button id="delGear" style="flex:0 0 auto">Gerät entfernen</button></div>
 <div class="row"><button id="backup">Sicherung speichern</button></div>
 <label class="mut">Sicherung einspielen<br><input id="file" type="file" accept=".json,application/json"></label>
 </details>
@@ -57,6 +60,16 @@ details{margin-top:28px}h2{font-size:17px;margin:18px 0 4px}table{width:100%;bor
 const KEY='flugbuch.v1',$=id=>document.getElementById(id);
 let sites=[],open=null,undo=null,timer,broken=false;
 try{sites=JSON.parse(localStorage.getItem(KEY))||[]}catch(e){broken=true}
+const GKEY='flugbuch.gear';
+let gear={list:[],sel:''};
+const validGear=g=>g&&Array.isArray(g.list)&&g.list.every(v=>typeof v==='string');
+try{const g=JSON.parse(localStorage.getItem(GKEY));if(validGear(g))gear=g}catch(e){}
+function saveGear(){try{localStorage.setItem(GKEY,JSON.stringify(gear))}catch(e){$('msg').textContent='Speichern fehlgeschlagen!'}}
+function gearUI(){
+  $('gear').replaceChildren(new Option('Fluggerät wählen …',''),...gear.list.map(v=>new Option(v,v)),new Option('+ Neues Fluggerät','__neu'));
+  $('gear').value=gear.list.includes(gear.sel)?gear.sel:'';
+  $('gearDel').replaceChildren(...gear.list.map(v=>new Option(v,v)));
+}
 const count=s=>s.base+s.flights.length;
 const lastUse=s=>s.flights.at(-1)||s.created;
 function save(){
@@ -104,6 +117,8 @@ function render(){
   }
   $('berge').replaceChildren(...[...new Set(sites.map(s=>s.berg).filter(Boolean))].map(v=>new Option(v,v)));
   bergList();
+  gearUI();
+  $('gearForm').hidden=true;
   const keep=$('pick').value;
   $('pick').replaceChildren(...sites.map(s=>new Option(full(s),s.id)));
   if(sites.some(s=>s.id===keep))$('pick').value=keep;
@@ -133,7 +148,13 @@ function overview(){
   const rows=months.map((n,i)=>[new Date(2000,i,1).toLocaleDateString('de-DE',{month:'long'}),n]);
   const early=sites.reduce((a,s)=>a+s.base,0);
   if(all&&early)rows.push(['Früher (ohne Datum)',early]);
-  $('report').replaceChildren(...table('Nach Berg und Startplatz',perSite.length?perSite:[['Noch keine Flüge',0]]),...table('Nach Monat',rows));
+  const by=new Map();
+  sites.forEach(s=>{
+    s.flights.filter(inSel).forEach(t=>{const g=s.gear?.[t]||'Ohne Angabe';by.set(g,(by.get(g)||0)+1)});
+    if(all&&s.base)by.set('Ohne Angabe',(by.get('Ohne Angabe')||0)+s.base);
+  });
+  const perGear=[...by].sort((a,b)=>b[1]-a[1]);
+  $('report').replaceChildren(...table('Nach Fluggerät',perGear.length?perGear:[['Noch keine Flüge',0]]),...table('Nach Berg und Startplatz',perSite.length?perSite:[['Noch keine Flüge',0]]),...table('Nach Monat',rows));
 }
 $('yearPick').onchange=overview;
 function toast(text,fn){
@@ -142,8 +163,9 @@ function toast(text,fn){
 }
 function addFlight(s){
   const t=new Date().toISOString();s.flights.push(t);
-  if(save())toast('Flug gezählt: '+full(s),()=>{s.flights.splice(s.flights.lastIndexOf(t),1);save();render()});
-  else s.flights.pop();
+  const g=gear.list.includes(gear.sel)?gear.sel:'';if(g)(s.gear||={})[t]=g;
+  if(save())toast('Flug gezählt: '+full(s)+(g?' · '+g:''),()=>{delete s.gear?.[t];s.flights.splice(s.flights.lastIndexOf(t),1);save();render()});
+  else{s.flights.pop();delete s.gear?.[t]}
   render();
 }
 $('undo').onclick=()=>{undo&&undo();$('toast').hidden=true};
@@ -165,20 +187,34 @@ $('rename').onclick=()=>{
   s.berg=b&&(low(b)===low(s.berg)?b:known(b));s.name=n;if(open)open=berg(s);save();render();toast('Gespeichert');
 };
 $('pick').onchange=fill;
+$('gear').onchange=()=>{
+  const v=$('gear').value,neu=v==='__neu';$('gearForm').hidden=!neu;
+  if(neu)$('gearName').focus();else{gear.sel=v;saveGear()}
+};
+$('gearForm').onsubmit=e=>{
+  e.preventDefault();let n=$('gearName').value.trim();if(!n)return;
+  const have=gear.list.find(v=>v.toLowerCase()===n.toLowerCase());
+  if(have)n=have;else gear.list.push(n);
+  gear.sel=n;saveGear();$('gearName').value='';render();
+};
+$('delGear').onclick=()=>{
+  const n=$('gearDel').value;if(!n||!confirm(n+' aus der Auswahl entfernen? Gezählte Flüge bleiben erhalten.'))return;
+  gear.list=gear.list.filter(v=>v!==n);if(gear.sel===n)gear.sel='';saveGear();render();
+};
 $('bergPick').onchange=()=>{bergUI();if($('bergPick').value===NEW)$('berg').focus()};
 $('del').onclick=()=>{const s=picked();if(s&&confirm(full(s)+' mit '+count(s)+' Flügen löschen?')){sites=sites.filter(x=>x!==s);save();render()}};
 $('backup').onclick=async()=>{
   const name='flugbuch-'+new Date().toISOString().slice(0,10)+'.json';
-  const file=new File([JSON.stringify(sites)],name,{type:'application/json'});
+  const file=new File([JSON.stringify({sites,gear})],name,{type:'application/json'});
   if(navigator.canShare?.({files:[file]})){try{await navigator.share({files:[file]})}catch(e){}return}
   const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=name;a.click();
 };
 $('file').onchange=async e=>{
   const f=e.target.files[0];if(!f)return;
   try{
-    const d=JSON.parse(await f.text());
+    const raw=JSON.parse(await f.text()),d=Array.isArray(raw)?raw:raw?.sites;
     if(!Array.isArray(d)||!d.every(s=>s&&typeof s.name==='string'&&typeof s.id==='string'&&typeof s.created==='string'&&Number.isInteger(s.base)&&Array.isArray(s.flights)))throw 0;
-    if(confirm('Aktuelles Flugbuch durch die Sicherung ersetzen?')){sites=d;broken=false;save();$('msg').textContent='';render();toast('Sicherung eingespielt')}
+    if(confirm('Aktuelles Flugbuch durch die Sicherung ersetzen?')){sites=d;if(validGear(raw?.gear)){gear=raw.gear;saveGear()}broken=false;save();$('msg').textContent='';render();toast('Sicherung eingespielt')}
   }catch(err){toast('Das ist keine gültige Sicherung')}
   e.target.value='';
 };
