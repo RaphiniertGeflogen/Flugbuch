@@ -32,7 +32,8 @@ details{margin-top:28px}h2{font-size:17px;margin:18px 0 4px}table{width:100%;bor
 <p class="mut" id="msg" role="status"></p>
 <div id="list"></div>
 <h2>Neuer Startplatz</h2>
-<form id="add"><div class="row"><input id="berg" list="berge" placeholder="Berg" aria-label="Berg" maxlength="60" autocomplete="off"></div>
+<form id="add"><div class="row" id="bergRow" hidden><select id="bergPick" aria-label="Berg wählen"></select></div>
+<div class="row" id="newRow"><input id="berg" list="berge" placeholder="Berg" aria-label="Berg" maxlength="60" autocomplete="off"></div>
 <div class="row"><input id="name" placeholder="Startplatz" aria-label="Startplatz" maxlength="60" autocomplete="off"><button style="flex:0 0 auto">Anlegen</button></div></form>
 <datalist id="berge"></datalist>
 <details id="stats">
@@ -71,6 +72,14 @@ function groups(list){
   for(const s of list){if(!m.has(berg(s)))m.set(berg(s),[]);m.get(berg(s)).push(s)}
   return [...m];
 }
+const NEW='__neu';
+function bergUI(){$('newRow').hidden=!$('bergRow').hidden&&$('bergPick').value!==NEW}
+function bergList(){
+  const all=[...new Set(sites.map(s=>s.berg).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'de')),old=$('bergPick').value;
+  $('bergPick').replaceChildren(new Option('Berg wählen …',''),...all.map(v=>new Option(v,v)),new Option('+ Neuer Berg',NEW));
+  $('bergPick').value=all.includes(old)?old:'';
+  $('bergRow').hidden=!all.length;bergUI();
+}
 function fill(){const s=picked();$('newBerg').value=s?.berg||'';$('newName').value=s?.name||''}
 function render(){
   const now=new Date().getFullYear();
@@ -88,6 +97,7 @@ function render(){
     })];
   }));
   $('berge').replaceChildren(...[...new Set(sites.map(s=>s.berg).filter(Boolean))].map(v=>new Option(v,v)));
+  bergList();
   const keep=$('pick').value;
   $('pick').replaceChildren(...sites.map(s=>new Option(full(s),s.id)));
   if(sites.some(s=>s.id===keep))$('pick').value=keep;
@@ -132,10 +142,11 @@ function addFlight(s){
 }
 $('undo').onclick=()=>{undo&&undo();$('toast').hidden=true};
 $('add').onsubmit=e=>{
-  e.preventDefault();const name=$('name').value.trim(),mt=$('berg').value.trim();if(!mt||!name){toast('Bitte Berg und Startplatz eintragen');return}
+  e.preventDefault();const name=$('name').value.trim(),choice=$('bergRow').hidden?NEW:$('bergPick').value,mt=choice===NEW?$('berg').value.trim():choice;if(!mt||!name){toast('Bitte Berg und Startplatz eintragen');return}
   if(exists(mt,name)){toast('Diesen Startplatz gibt es schon');return}
   const s={id:'s'+Date.now().toString(36),berg:known(mt),name,base:0,flights:[],created:new Date().toISOString()};
   sites.push(s);save();$('berg').value='';$('name').value='';render();
+  $('bergPick').value=s.berg;bergUI();
 };
 const low=v=>(v||'').toLowerCase();
 const known=v=>sites.find(s=>low(s.berg)===low(v))?.berg||v;
@@ -148,6 +159,7 @@ $('rename').onclick=()=>{
   s.berg=b&&(low(b)===low(s.berg)?b:known(b));s.name=n;save();render();toast('Gespeichert');
 };
 $('pick').onchange=fill;
+$('bergPick').onchange=()=>{bergUI();if($('bergPick').value===NEW)$('berg').focus()};
 $('del').onclick=()=>{const s=picked();if(s&&confirm(full(s)+' mit '+count(s)+' Flügen löschen?')){sites=sites.filter(x=>x!==s);save();render()}};
 $('backup').onclick=async()=>{
   const name='flugbuch-'+new Date().toISOString().slice(0,10)+'.json';
