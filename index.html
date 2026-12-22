@@ -21,7 +21,7 @@ h1{margin:0;font-size:15px;color:var(--mut)}.total{font-size:72px;font-weight:80
 [hidden]{display:none!important}
 #toast{position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));max-width:448px;margin:auto;background:var(--fg);color:var(--bg);border-radius:14px;padding:8px 8px 8px 16px;display:flex;justify-content:space-between;align-items:center;gap:8px}
 #toast button{background:transparent;color:inherit}
-details{margin-top:28px}h2{font-size:17px;margin:18px 0 4px}table{width:100%;border-collapse:collapse}td{padding:8px 0;border-bottom:1px solid var(--line)}tr.berg td{font-weight:700;padding-top:16px}tr.sub td:first-child{padding-left:18px}.wrap{overflow-x:auto}th,td+td{padding-left:12px;text-align:right}th{font-size:14px;color:var(--mut);vertical-align:bottom;border-bottom:1px solid var(--line)}td+td{font-weight:700}tr>:first-child{position:sticky;left:0;background:var(--bg);padding-right:4px}td:first-child{text-align:left}summary{color:var(--mut);padding:8px 0}label{display:block;margin:10px 0}
+details{margin-top:28px}h2{font-size:17px;margin:18px 0 4px}table{width:100%;border-collapse:collapse}td{padding:8px 0;border-bottom:1px solid var(--line)}tr.berg td{font-weight:700;padding-top:16px}tr.sub td:first-child{padding-left:18px}.link{border:0;background:none;padding:0;min-height:36px;text-align:left}tr.day td{font-size:15px;padding-left:12px}tr.sub2 td{font-size:14px;font-weight:400;color:var(--mut)}tr.sub2 td:first-child{padding-left:24px}.wrap{overflow-x:auto}th,td+td{padding-left:12px;text-align:right}th{font-size:14px;color:var(--mut);vertical-align:bottom;border-bottom:1px solid var(--line)}td+td{font-weight:700}tr>:first-child{position:sticky;left:0;background:var(--bg);padding-right:4px}td:first-child{text-align:left}summary{color:var(--mut);padding:8px 0}label{display:block;margin:10px 0}
 </style>
 </head>
 <body>
@@ -58,7 +58,7 @@ details{margin-top:28px}h2{font-size:17px;margin:18px 0 4px}table{width:100%;bor
 <div id="toast" hidden><span id="toastText"></span><button id="undo">Rückgängig</button></div>
 <script>
 const KEY='flugbuch.v1',$=id=>document.getElementById(id);
-let sites=[],open=null,undo=null,timer,broken=false;
+let openMonth=null,sites=[],open=null,undo=null,timer,broken=false;
 try{sites=JSON.parse(localStorage.getItem(KEY))||[]}catch(e){broken=true}
 const GKEY='flugbuch.gear';
 let gear={list:[],sel:''};
@@ -132,8 +132,10 @@ function table(title,cols,rows){
   const t=document.createElement('table');
   const head=t.insertRow();
   for(const v of ['',...cols,'Gesamt']){const c=document.createElement('th');c.textContent=v;head.append(c)}
-  for(const [label,values,cls] of rows){
-    const r=t.insertRow();r.className=cls||'';r.insertCell().textContent=label;
+  for(const [label,values,cls,fn] of rows){
+    const r=t.insertRow();r.className=cls||'';const first=r.insertCell();
+    if(fn){const b=document.createElement('button');b.type='button';b.className='link';b.textContent=label;b.onclick=fn;first.append(b)}
+    else first.textContent=label;
     for(const v of values)r.insertCell().textContent=v;
   }
   w.append(t);return [h,w];
@@ -148,7 +150,7 @@ function overview(){
   const inSel=t=>all||year(t)===+sel;
   const NO='Ohne Angabe';
   const flights=sites.flatMap(s=>[
-    ...s.flights.filter(inSel).map(t=>({s,g:s.gear?.[t]||NO,m:new Date(t).getMonth(),n:1})),
+    ...s.flights.filter(inSel).map(t=>({t,s,g:s.gear?.[t]||NO,m:new Date(t).getMonth(),n:1})),
     ...(all&&s.base?[{s,g:NO,m:12,n:s.base}]:[])
   ]);
   if(!flights.length){const p=document.createElement('p');p.textContent='Noch keine Flüge';$('report').replaceChildren(p);return}
@@ -158,7 +160,20 @@ function overview(){
   const of=list=>flights.filter(f=>list.includes(f.s));
   const places=groups([...new Set(flights.map(f=>f.s))]).sort((a,b)=>sum(of(b[1]))-sum(of(a[1])))
     .flatMap(([g,list])=>[row(g,of(list),'berg'),...list.sort((a,b)=>sum(of([b]))-sum(of([a]))).map(s=>row(s.name,of([s]),'sub'))]);
-  const months=Array.from({length:12},(_,i)=>row(new Date(2000,i,1).toLocaleDateString('de-DE',{month:'long'}),flights.filter(f=>f.m===i)));
+  const days=l=>{
+    const key=f=>new Date(f.t).toLocaleDateString('sv-SE');
+    return [...new Set(l.map(key))].sort().flatMap(k=>{
+      const day=l.filter(f=>key(f)===k);
+      const label=new Date(day[0].t).toLocaleDateString('de-DE',{weekday:'short',day:'2-digit',month:'2-digit',...(all?{year:'2-digit'}:{})});
+      return [row(label,day,'day'),...[...new Set(day.map(f=>f.s))].map(x=>row(full(x),day.filter(f=>f.s===x),'sub2'))];
+    });
+  };
+  const months=Array.from({length:12},(_,i)=>{
+    const l=flights.filter(f=>f.m===i),name=new Date(2000,i,1).toLocaleDateString('de-DE',{month:'long'});
+    const r=row((openMonth===i?'▾ ':l.length?'▸ ':'')+name,l);
+    if(l.length)r[3]=()=>{openMonth=openMonth===i?null:i;overview()};
+    return openMonth===i&&l.length?[r,...days(l)]:[r];
+  }).flat();
   if(flights.some(f=>f.m===12))months.push(row('Früher (ohne Datum)',flights.filter(f=>f.m===12)));
   const total=row('Summe',flights,'berg');
   $('report').replaceChildren(...table('Nach Berg und Startplatz',cols,[...places,total]),...table('Nach Monat',cols,[...months,total]));
