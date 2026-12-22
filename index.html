@@ -21,7 +21,7 @@ h1{margin:0;font-size:15px;color:var(--mut)}.total{font-size:72px;font-weight:80
 [hidden]{display:none!important}
 #toast{position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));max-width:448px;margin:auto;background:var(--fg);color:var(--bg);border-radius:14px;padding:8px 8px 8px 16px;display:flex;justify-content:space-between;align-items:center;gap:8px}
 #toast button{background:transparent;color:inherit}
-details{margin-top:28px}summary{color:var(--mut);padding:8px 0}label{display:block;margin:10px 0}
+details{margin-top:28px}h2{font-size:17px;margin:18px 0 4px}table{width:100%;border-collapse:collapse}td{padding:8px 0;border-bottom:1px solid var(--line)}td+td{text-align:right;font-weight:700}summary{color:var(--mut);padding:8px 0}label{display:block;margin:10px 0}
 </style>
 </head>
 <body>
@@ -32,11 +32,15 @@ details{margin-top:28px}summary{color:var(--mut);padding:8px 0}label{display:blo
 <p class="mut" id="msg" role="status"></p>
 <div id="list"></div>
 <form class="row" id="add"><input id="name" placeholder="Neuer Startplatz" aria-label="Neuer Startplatz" maxlength="60" autocomplete="off"><button style="flex:0 0 auto">Anlegen</button></form>
+<details id="stats">
+<summary>Übersicht</summary>
+<div class="row"><select id="yearPick" aria-label="Jahr"></select></div>
+<div id="report"></div>
+</details>
 <details>
 <summary>Verwalten und Sichern</summary>
 <div class="row"><select id="pick" aria-label="Startplatz"></select></div>
 <div class="row"><input id="base" type="number" min="0" inputmode="numeric" placeholder="Frühere Flüge" aria-label="Anzahl früherer Flüge"><button id="saveBase">Speichern</button></div>
-<div class="row"><button id="setPos">Standort hier setzen</button></div>
 <div class="row"><input id="newName" placeholder="Neuer Name" aria-label="Neuer Name" maxlength="60"><button id="rename">Umbenennen</button></div>
 <div class="row"><button id="del">Startplatz löschen</button></div>
 <div class="row"><button id="backup">Sicherung speichern</button></div>
@@ -46,11 +50,10 @@ details{margin-top:28px}summary{color:var(--mut);padding:8px 0}label{display:blo
 <div id="toast" hidden><span id="toastText"></span><button id="undo">Rückgängig</button></div>
 <script>
 const KEY='flugbuch.v1',$=id=>document.getElementById(id);
-let sites=[],here=null,undo=null,timer,broken=false;
+let sites=[],undo=null,timer,broken=false;
 try{sites=JSON.parse(localStorage.getItem(KEY))||[]}catch(e){broken=true}
 const count=s=>s.base+s.flights.length;
 const lastUse=s=>s.flights.at(-1)||s.created;
-const dist=s=>{if(!here||!s.pos)return Infinity;const r=Math.PI/180,x=(s.pos[1]-here[1])*r*Math.cos((s.pos[0]+here[0])*r/2),y=(s.pos[0]-here[0])*r;return Math.hypot(x,y)*6371};
 function save(){
   if(broken)return false;
   try{localStorage.setItem(KEY,JSON.stringify(sites));return true}
@@ -60,7 +63,7 @@ function render(){
   const now=new Date().getFullYear();
   $('total').textContent=sites.reduce((a,s)=>a+count(s),0);
   $('year').textContent='Flüge insgesamt · '+sites.reduce((a,s)=>a+s.flights.filter(t=>new Date(t).getFullYear()===now).length,0)+' erfasst in '+now;
-  sites.sort((a,b)=>{const x=dist(a),y=dist(b);return x!==y?x-y:lastUse(b).localeCompare(lastUse(a))});
+  sites.sort((a,b)=>lastUse(b).localeCompare(lastUse(a)));
   $('list').replaceChildren(...sites.map(s=>{
     const r=document.createElement('div');r.className='row';
     const b=document.createElement('button');b.className='site';
@@ -71,8 +74,32 @@ function render(){
   const keep=$('pick').value;
   $('pick').replaceChildren(...sites.map(s=>new Option(s.name,s.id)));
   if(sites.some(s=>s.id===keep))$('pick').value=keep;
+  overview();
   if(broken)$('msg').textContent='Gespeicherte Daten nicht lesbar. Bitte Sicherung einspielen.';
 }
+function table(title,rows){
+  const h=document.createElement('h2');h.textContent=title;
+  const t=document.createElement('table');
+  for(const [a,b] of rows){const r=t.insertRow();r.insertCell().textContent=a;r.insertCell().textContent=b}
+  return [h,t];
+}
+function overview(){
+  const year=t=>new Date(t).getFullYear();
+  const years=[...new Set([new Date().getFullYear(),...sites.flatMap(s=>s.flights.map(year))])].sort((a,b)=>b-a);
+  const old=$('yearPick').value;
+  $('yearPick').replaceChildren(new Option('Alle Jahre','all'),...years.map(y=>new Option(y,y)));
+  $('yearPick').value=old==='all'||years.includes(+old)?old:years[0];
+  const sel=$('yearPick').value,all=sel==='all';
+  const inSel=t=>all||year(t)===+sel;
+  const perSite=sites.map(s=>[s.name,s.flights.filter(inSel).length+(all?s.base:0)]).filter(r=>r[1]).sort((a,b)=>b[1]-a[1]);
+  const months=Array(12).fill(0);
+  sites.forEach(s=>s.flights.filter(inSel).forEach(t=>months[new Date(t).getMonth()]++));
+  const rows=months.map((n,i)=>[new Date(2000,i,1).toLocaleDateString('de-DE',{month:'long'}),n]);
+  const early=sites.reduce((a,s)=>a+s.base,0);
+  if(all&&early)rows.push(['Früher (ohne Datum)',early]);
+  $('report').replaceChildren(...table('Nach Startplatz',perSite.length?perSite:[['Noch keine Flüge',0]]),...table('Nach Monat',rows));
+}
+$('yearPick').onchange=overview;
 function toast(text,fn){
   undo=fn||null;$('undo').hidden=!fn;$('toastText').textContent=text;$('toast').hidden=false;
   clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,8000);
@@ -84,19 +111,14 @@ function addFlight(s){
   render();
 }
 $('undo').onclick=()=>{undo&&undo();$('toast').hidden=true};
-function locate(cb){
-  navigator.geolocation?.getCurrentPosition(p=>{here=[p.coords.latitude,p.coords.longitude];render();cb&&cb()},()=>cb&&toast('Standort nicht verfügbar'),{enableHighAccuracy:true,timeout:15000,maximumAge:60000});
-}
 $('add').onsubmit=e=>{
   e.preventDefault();const name=$('name').value.trim();if(!name)return;
   if(sites.some(s=>s.name.toLowerCase()===name.toLowerCase())){toast('Diesen Startplatz gibt es schon');return}
-  const s={id:'s'+Date.now().toString(36),name,base:0,flights:[],created:new Date().toISOString(),pos:here};
+  const s={id:'s'+Date.now().toString(36),name,base:0,flights:[],created:new Date().toISOString()};
   sites.push(s);save();$('name').value='';render();
-  if(!here)locate(()=>{s.pos=here;save()});
 };
 const picked=()=>sites.find(s=>s.id===$('pick').value);
 $('saveBase').onclick=()=>{const s=picked(),n=parseInt($('base').value,10);if(s&&n>=0){s.base=n;save();$('base').value='';render();toast('Gespeichert')}};
-$('setPos').onclick=()=>{const s=picked();if(s)locate(()=>{s.pos=here;save();toast('Standort gespeichert: '+s.name)})};
 $('rename').onclick=()=>{const s=picked(),n=$('newName').value.trim();if(s&&n){s.name=n;save();$('newName').value='';render()}};
 $('del').onclick=()=>{const s=picked();if(s&&confirm(s.name+' mit '+count(s)+' Flügen löschen?')){sites=sites.filter(x=>x!==s);save();render()}};
 $('backup').onclick=async()=>{
@@ -114,8 +136,8 @@ $('file').onchange=async e=>{
   }catch(err){toast('Das ist keine gültige Sicherung')}
   e.target.value='';
 };
-render();locate();
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){render();locate()}});
+render();
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)render()});
 navigator.storage?.persist?.();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
 </script>
